@@ -1,4 +1,5 @@
 import { createOptimizedPicture } from '../../scripts/aem.js';
+import { fetchContentAISearch } from '../../scripts/search-api.js';
 import createTag from '../../utils/tag.js';
 
 const CURSOR_BLINK = 580; // in milliseconds
@@ -29,65 +30,6 @@ function generateIndex(prevIndex, range) {
     newIndex = Math.floor(Math.random() * range);
   } while (newIndex === prevIndex); // repeat if new index matches previous index
   return newIndex;
-}
-
-/**
- * Identifies appropriate index file path based on block config.
- * @param {HTMLAnchorElement|null} a - Anchor element from block to evaluate.
- * @returns {string} Path to index file, either extracted from block config or a fallback.
- */
-function identifySource(a) {
-  const fallback = '/docpages-index.json';
-  if (!a) return fallback;
-  const { pathname } = new URL(a.href);
-  return pathname || fallback;
-}
-
-/**
- * Fetches and parses a JSON index file from a given URL.
- * @param {string} index - The URL of the index file to fetch.
- * @returns {Array} `data` array from JSON response or empty array if undefined.
- */
-export async function fetchSourceData(index, faq = '') {
-  if (window.docs && window.docs.length > 0) return window.docs;
-  try {
-    const resp = await fetch(index);
-    const json = await resp.json();
-    // return json.data ? json.data : [];
-    window.docs = json.data ? json.data.filter((row) => !row.robots?.toLowerCase().includes('noindex')) : [];
-    if (faq) {
-      // eslint-disable-next-line no-use-before-define
-      const faqResp = await fetchSourceDataHTML(faq);
-      window.docs.push(...faqResp);
-    }
-    return window.docs;
-  } catch (error) {
-    return [];
-  }
-}
-
-/**
- * Fetches and parses a HTML file from a given URL.
- * @param {string} index - The URL of the index file to fetch.
- * @returns {Array} `data` array from the HTML response or empty array if undefined.
- */
-export async function fetchSourceDataHTML(index) {
-  try {
-    const resp = await fetch(index);
-    const html = await resp.text();
-    // parse the html and return array of sections
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    // Only search for h3 within main content, excluding header/footer
-    const main = doc.querySelector('main') || doc;
-    const sections = [...main.querySelectorAll('h3')].map((h3) => h3.parentElement) || [];
-    window.docs.push(...sections);
-    const image = doc.querySelector('meta[property="og:image"]')?.content || '';
-    window.faqImage = image;
-    return sections;
-  } catch (error) {
-    return [];
-  }
 }
 
 /**
@@ -142,7 +84,7 @@ function highlightTerms(terms, els) {
   });
 }
 
-function loadSearch(input, docs, resultsContainer, isHomepage) {
+function loadSearch(input, resultsContainer) {
   let searchTerm;
   if (/[?&]q=/.test(window.location.search)) {
     const searchParams = new URLSearchParams(window.location.search);
@@ -152,7 +94,7 @@ function loadSearch(input, docs, resultsContainer, isHomepage) {
   if (searchTerm) {
     input.value = searchTerm;
     // eslint-disable-next-line no-use-before-define
-    searchQuery(searchTerm, docs, resultsContainer, isHomepage);
+    searchQuery(searchTerm, resultsContainer);
   }
 }
 
@@ -160,10 +102,9 @@ function loadSearch(input, docs, resultsContainer, isHomepage) {
  * Builds a search result element.
  * @param {Object} match - Matching document object.
  * @param {Array} terms - Array of search terms to highlight.
- * @param {HTMLElement} container - Results container.
+ * @returns {HTMLAnchorElement} Result card link.
  */
-function buildResult(match, terms, isHomepage) {
-  if (!match) return null; // eject if no match
+function buildResult(match, terms) {
   const result = createTag('a', { href: match.path });
 
   // write title and description
@@ -176,15 +117,6 @@ function buildResult(match, terms, isHomepage) {
   const desc = createTag('p', {}, truncate(match.description));
   highlightTerms(terms, [title, desc]);
 
-  if (isHomepage) {
-    const image = createOptimizedPicture(match.image, null, false, [{ width: '20' }]);
-    result.append(image, title, desc);
-    const li = createTag('li', { class: 'doc-search-result' });
-    li.append(result);
-    return li;
-  }
-
-  // default result layout
   const image = createOptimizedPicture(match.image, null, false, [{ width: '750' }]);
   result.classList.add('article-card');
   const cardImage = createTag('div', { class: 'article-card-image' }, image);
@@ -201,14 +133,9 @@ function buildResult(match, terms, isHomepage) {
  * Displays "no results" message.
  * @param {HTMLElement} container - Results container.
  */
-function displayNoResults(container, isHomepage) {
-  const noResults = container.querySelector('.doc-search-no-result');
-  noResults.setAttribute('aria-hidden', false);
-  if (!isHomepage) {
-    // for regular non-homepage search results
-    const aside = container.closest('aside');
-    if (aside && aside.classList.contains('expand')) aside.classList.remove('expand');
-  }
+function displayNoResults(container) {
+  container.querySelector('.doc-search-no-result').setAttribute('aria-hidden', false);
+  container.closest('aside')?.classList.remove('expand');
 }
 
 /**
@@ -217,172 +144,51 @@ function displayNoResults(container, isHomepage) {
  * @param {Array} terms - Array of search terms to highlight.
  * @param {HTMLElement} container - Results container.
  */
-export function displayResults(matches, terms, container, isHomepage) {
+function displayResults(matches, terms, container) {
   // reset display
   container.setAttribute('aria-hidden', false);
   container.querySelector('.doc-search-no-result').setAttribute('aria-hidden', true);
   if (!matches.length) {
-    displayNoResults(container, isHomepage);
+    displayNoResults(container);
     return;
   }
 
-  matches.forEach((match) => {
-    const li = buildResult(match, terms, isHomepage);
-    if (li) container.append(li);
-  });
+  matches.forEach((match) => container.append(buildResult(match, terms)));
   container.classList.add('open');
-  if (!isHomepage) container.closest('aside').classList.add('expand');
+  container.closest('aside').classList.add('expand');
 }
-
-/**
- * Displays a matched search result in the container.
- * @param {Object} match - Matching document object.
- * @param {Array} terms - Array of search terms to highlight.
- * @param {HTMLElement} container - Results container.
- */
-// export function displayResult(match, terms, container, isHomepage) {
-//   // reset display
-//   container.setAttribute('aria-hidden', false);
-//   container.querySelector('.doc-search-no-result').setAttribute('aria-hidden', true);
-//   const li = buildResult(match, terms, isHomepage);
-//   if (li) {
-//     container.append(li);
-//     container.classList.add('open');
-//     if (!isHomepage) container.closest('aside').classList.add('expand');
-//   } else {
-//     displayNoResults(container, isHomepage);
-//   }
-// }
 
 /**
  * Hides the search results container.
  * @param {HTMLElement} container - Results container.
  */
 function hideResults(container) {
+  // ignore responses of pending searches
+  container.dataset.searchSeq = Number(container.dataset.searchSeq || 0) + 1;
   container.setAttribute('aria-hidden', true);
   container.classList.remove('open');
   const aside = container.closest('aside');
   if (aside) aside.classList.remove('expand');
 }
 
-function createSearchResultObject(doc, terms, source) {
-  return {
-    title: doc.querySelector('h3')?.textContent || '',
-    description: doc.querySelector('p')?.textContent || '',
-    path: doc.id ? `/docs/faq#${doc.id}` : '/docs/faq',
-    image: window.faqImage || '/default-meta-image.jpg',
-    content: doc.innerHTML,
-    terms,
-    source,
-  };
-}
-
 /**
- * Searches through documents for match based on query.
- * @param {string} query - Search query entered by user.
- * @param {Array} docs - Array of documents to search.
- * @param {boolean} findMultiple - Whether to return multiple matches.
- * @returns {Object} Object containing search terms and matching document (if found).
- */
-function findDoc(query, docs = [], findMultiple = false) {
-  if (docs.length) {
-    // separate index and faq
-    const indexDocs = [];
-    const faqDocs = [];
-    docs.forEach((doc) => (doc.title ? indexDocs.push(doc) : faqDocs.push(doc)));
-
-    // split the query into terms, trimming and filtering out 1-2 letter and unhelpful words
-    const filterOut = ['and', 'but', 'can', 'eds', 'for', 'how', 'the', 'use', 'what', 'aem'];
-    const terms = query.toLowerCase().split(' ').map((e) => e.trim()).filter((e) => e.length > 2 && !filterOut.includes(e));
-    if (!terms.length) return { terms, match: [] }; // eject if no valid search terms
-
-    // Search through faq and index docs and return both matches
-    const perfectMatches = new Set();
-    const strongMatches = new Set();
-    const fallbackMatches = new Set();
-
-    // find "perfect" matches (every term matches title or faq question)
-    indexDocs.forEach((doc) => {
-      if (terms.every((term) => doc.title.toLowerCase().includes(term))) {
-        perfectMatches.add(doc);
-      }
-    });
-    faqDocs.forEach((doc) => {
-      if ([...doc.querySelectorAll('h3')].some((q) => terms.every((term) => q.textContent.toLowerCase().includes(term)))) {
-        perfectMatches.add(createSearchResultObject(doc, terms, 'faq'));
-      }
-    });
-    // eject if we have 3 results at least to show
-    if (!findMultiple && perfectMatches.size >= 3) return { terms, match: [...perfectMatches] };
-
-    // find strong matches (some terms match title or faq question)
-    indexDocs.forEach((doc) => {
-      if (terms.some((term) => doc.title.toLowerCase().includes(term))) {
-        strongMatches.add(doc);
-      }
-    });
-    faqDocs.forEach((doc) => {
-      if ([...doc.querySelectorAll('h3')].some((q) => terms.some((term) => q.textContent.toLowerCase().includes(term)))) {
-        strongMatches.add(createSearchResultObject(doc, terms, 'faq'));
-      }
-    });
-    // eject if we have 3 results at least to show
-    if (!findMultiple && (perfectMatches.size + strongMatches.size) >= 3) {
-      return { terms, match: [...perfectMatches, ...strongMatches] };
-    }
-
-    // find weaker/fallback matches (some terms match content or faq answer}
-    indexDocs.forEach((doc) => {
-      if (terms.some((term) => `${doc.title} ${doc.content}`.toLowerCase().includes(term))) {
-        fallbackMatches.add(doc);
-      }
-    });
-    faqDocs.forEach((doc) => {
-      if ([...doc.querySelectorAll('p')].some((p) => terms.some((term) => p.textContent.toLowerCase().includes(term)))) {
-        fallbackMatches.add(createSearchResultObject(doc, terms, 'faq'));
-      }
-    });
-
-    // aggregate matches
-    const matches = [...perfectMatches, ...strongMatches, ...fallbackMatches];
-    return { terms, match: findMultiple ? matches : matches.slice(0, 3) };
-  }
-  return { terms: query, match: null };
-}
-
-/**
- * Responds to search queries.
- * @param {HTMLInputElement} search - Search input.
- * @param {Array} docs - Array of documents to search.
+ * Searches Content AI for the query and displays the results.
+ * @param {string} search - Search query entered by user.
  * @param {HTMLElement} results - Results container.
- * @param {boolean} isHomepage - Whether the block is a homepage variant.
  */
-function searchQuery(search, docs, results, isHomepage) {
-  if (docs.length && search.trim()) {
-    // clear previous results
-    if (isHomepage) {
-      results.querySelectorAll('.doc-search-result').forEach((r) => r.remove());
-    } else {
-      results.querySelectorAll('.article-card').forEach((r) => r.remove());
-    }
-
-    // search for matching document
-    const { match, terms } = findDoc(search, docs, !isHomepage);
-    if (match) {
-      const uniqueMatches = Array.isArray(match)
-        ? [...new Map(match.map((item) => [item.path, item])).values()]
-        : match;
-      if (isHomepage) {
-        displayResults(uniqueMatches.slice(0, 3), terms, results, isHomepage);
-      } else {
-        displayResults(uniqueMatches, terms, results, isHomepage);
-      }
-    } else {
-      displayNoResults(results, isHomepage);
-    }
-  } else {
+async function searchQuery(search, results) {
+  if (!search.trim()) {
     hideResults(results);
+    return;
   }
+  const seq = Number(results.dataset.searchSeq || 0) + 1;
+  results.dataset.searchSeq = seq;
+  const { items, terms } = await fetchContentAISearch(search);
+  if (Number(results.dataset.searchSeq) !== seq) return;
+
+  // clear previous results
+  results.querySelectorAll('.article-card').forEach((r) => r.remove());
+  displayResults(items, terms, results);
 }
 
 /**
@@ -432,10 +238,12 @@ function manageInterval(input, delay, cb) {
  */
 function fadeOut(results) {
   results.classList.add('fade-out');
+  const seq = results.dataset.searchSeq;
   // wait for .fade-out animation to complete, then remove
   setTimeout(() => {
     results.classList.remove('fade-out');
-    hideResults(results);
+    // keep results of a search started during the fade
+    if (results.dataset.searchSeq === seq) hideResults(results);
   }, CURSOR_BLINK); // match timing set in .fade-out
 }
 
@@ -463,22 +271,14 @@ function blink(input, cb, maxBlinks = 5) {
  * Simulates typing placeholder then triggers a blinking cursor.
  * @param {string} placeholder - Text to simulate typing into input's placeholder.
  * @param {HTMLInputElement} input - Input element where placeholder will be updated.
- * @param {HTMLElement} results - Results container.
  * @param {Function} cb - Callback function to execute after typing and pause finish.
- * @param {boolean} isHomepage - Whether the block is a homepage variant.
  */
-function type(placeholder, input, results, cb, isHomepage) {
+function type(placeholder, input, cb) {
   let i = 0;
-  // calculate midpoint in type animation
-  const midpoint = Math.floor(placeholder.length / 2);
   manageInterval(input, 40, () => {
     // add one character at a time to placeholder
     input.placeholder = placeholder.slice(0, i + 1);
     i += 1;
-    if (i === midpoint) {
-      // run search query against placeholder at midpoint
-      searchQuery(placeholder.slice(0, placeholder.length - 1), window.docs, results, isHomepage);
-    }
     if (i >= placeholder.length) { // check if full placeholder is displayed
       forceStop(input); // stop typing
       // scale delay based on placeholder length
@@ -491,19 +291,14 @@ function type(placeholder, input, results, cb, isHomepage) {
 /**
  * Simulates backspacing placeholder then triggers a blinking cursor.
  * @param {HTMLInputElement} input - Input element where placeholder will be updated.
- * @param {HTMLElement} results - Results container.
  * @param {Function} cb - Callback function to execute after backspacing and blinking effect finish.
  */
-function backspace(input, results, cb) {
+function backspace(input, cb) {
   let i = input.placeholder.length;
-  // calculate midpoint in backspace animation
-  const midpoint = Math.floor(i / 2);
   manageInterval(input, 20, () => {
     // remove one character at a time from placeholder
     input.placeholder = input.placeholder.slice(0, i - 1);
     i -= 1;
-    // hide query results at midpoint
-    if (i === midpoint) fadeOut(results);
     if (i <= 0) { // check if placeholder has been removed
       forceStop(input); // stop backspacing
       blink(input, cb); // trigger blink
@@ -515,37 +310,29 @@ function backspace(input, results, cb) {
  * Rotates through placeholder options for an input element.
  * @param {number} currIndex - Current index of placeholder in placeholders array.
  * @param {HTMLInputElement} input - Input element where placeholder will be updated.
- * @param {HTMLInputElement} results - Results container.
  * @param {Array} placeholders - Array of placeholders to cycle through.
- * @param {boolean} isHomepage - Whether the block is a homepage variant.
  */
-function rotatePlaceholder(currIndex, input, results, placeholders, isHomepage) {
+function rotatePlaceholder(currIndex, input, placeholders) {
   if (!isRotating(input)) {
     forceStop(input);
     return;
   }
   const ph = placeholders[currIndex];
-  type(ph, input, results, () => { // simulate typing
+  type(ph, input, () => { // simulate typing
     if (!isRotating(input)) {
       forceStop(input);
       return;
     }
-    backspace(input, results, () => { // simulate backspacing
+    backspace(input, () => { // simulate backspacing
       if (!isRotating(input)) {
         forceStop(input);
         return;
       }
       // generate next placeholder index randomly (without immediate repetition)
       const nextIndex = generateIndex(currIndex, placeholders.length);
-      rotatePlaceholder(
-        nextIndex,
-        input,
-        results,
-        placeholders,
-        isHomepage,
-      ); // recursive call to loop
+      rotatePlaceholder(nextIndex, input, placeholders); // recursive call to loop
     });
-  }, isHomepage);
+  });
 }
 
 /**
@@ -557,14 +344,10 @@ function findResultLink(results) {
   const links = results.querySelectorAll('a[href]');
   const result = links[links.length - 1];
   // only return link if visible to user
-  return result.offsetParent ? result : null;
+  return result?.offsetParent ? result : null;
 }
 
 export default async function decorate(block) {
-  // extract config
-  const index = identifySource(block.querySelector('a[href]'));
-  const faq = identifySource(block.querySelectorAll('a[href]')[1]) || '';
-  // window.docs = [];
   const placeholders = [...block.querySelectorAll('li')].map((li) => li.textContent);
   const isHomepage = block.classList.contains('homepage');
   // clear config
@@ -593,13 +376,13 @@ export default async function decorate(block) {
   } else {
     const { resultsContainerClass } = block.dataset;
     results = document.querySelector(`.${resultsContainerClass}`);
+    const noResults = createTag(
+      'li',
+      { class: 'doc-search-no-result', 'aria-hidden': true },
+      'We didn\'t find a good match. <a href="/docs/">Visit our documentation page</a> for more.',
+    );
+    results.append(noResults);
   }
-  const noResults = createTag(
-    'li',
-    { class: 'doc-search-no-result', 'aria-hidden': true },
-    'We didn\'t find a good match. <a href="/docs/">Visit our documentation page</a> for more.',
-  );
-  results.append(noResults);
   // add functionality to search bar
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -625,13 +408,7 @@ export default async function decorate(block) {
     if (search.value === '' && isHomepage) {
       setTimeout(() => {
         search.dataset.rotate = true;
-        rotatePlaceholder(
-          generateIndex(-1, placeholders.length),
-          search,
-          results,
-          placeholders,
-          isHomepage,
-        );
+        rotatePlaceholder(generateIndex(-1, placeholders.length), search, placeholders);
       }, 1200);
     }
   });
@@ -643,30 +420,24 @@ export default async function decorate(block) {
     }
   });
 
-  // observer block to trigger animation and load docs
-  const observer = new IntersectionObserver(async (entries) => {
+  // observer block to trigger animation and enable search
+  const observer = new IntersectionObserver((entries) => {
     if (entries.some((e) => e.isIntersecting)) {
       observer.disconnect();
       if (isHomepage) {
         // start placeholder rotation
         search.dataset.rotate = true;
         setTimeout(() => {
-          rotatePlaceholder(
-            generateIndex(-1, placeholders.length),
-            search,
-            results,
-            placeholders,
-            isHomepage,
-          );
+          rotatePlaceholder(generateIndex(-1, placeholders.length), search, placeholders);
         }, 600);
       }
-      fetchSourceData(index, faq).then((docs) => {
-        // enable search only after docs are available
+      // enable the docs search while typing
+      if (!isHomepage) {
         search.addEventListener('input', debounce(() => {
-          searchQuery(search.value, docs, results, isHomepage);
+          searchQuery(search.value, results);
         }, 200));
-        if (!isHomepage) loadSearch(search, docs, results, isHomepage);
-      });
+        loadSearch(search, results);
+      }
     }
   });
   observer.observe(block);
