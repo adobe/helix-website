@@ -92,17 +92,47 @@ describe('content-ai-proxy worker', () => {
     expect(body.queryOptions.resultFields).to.deep.equal({ includes: ['metadata.title'] });
   });
 
+  it('streams gensearch responses through unchanged', async () => {
+    const upstream = 'data: {"type":"STREAMING","result":"Hi"}\n\ndata: {"type":"END","result":"Hi"}\n\n';
+    fetchStub.resolves(new Response(upstream, { headers: { 'Content-Type': 'text/event-stream' } }));
+    const res = await worker.fetch(request({ mode: 'gensearch', query: 'what is sidekick' }), env);
+
+    const [url, options] = fetchStub.firstCall.args;
+    expect(url).to.equal('https://cai.test/adobe/contentAI/content-sources/gensearch/stream');
+    expect(JSON.parse(options.body)).to.deep.equal({ contentSource: { name: 'aem-live-v2' }, query: 'what is sidekick' });
+    expect(res.headers.get('Content-Type')).to.include('text/event-stream');
+    expect(await res.text()).to.equal(upstream);
+  });
+
+  it('returns an EMPTY event for invalid questions or upstream errors', async () => {
+    const tooShort = await worker.fetch(request({ mode: 'gensearch', query: 'a' }), env);
+    expect(await tooShort.text()).to.include('"EMPTY"');
+    expect(fetchStub.called).to.equal(false);
+
+    fetchStub.resolves(new Response('', { status: 500 }));
+    const failed = await worker.fetch(request({ mode: 'gensearch', query: 'what is sidekick' }), env);
+    expect(await failed.text()).to.include('"EMPTY"');
+  });
+
   it('reports a misconfigured proxy', async () => {
     const res = await worker.fetch(request({ query: {} }), { ...env, CONTENT_AI_API_KEY: '' });
     expect(res.status).to.equal(500);
   });
 
-  it('rate-limits searches per client IP', async () => {
-    const limiter = { limit: sinon.stub().resolves({ success: false }) };
-    const res = await worker.fetch(request({ query: {} }), { ...env, SEARCH_LIMITER: limiter });
-    expect(res.status).to.equal(429);
-    expect(res.headers.get('Retry-After')).to.equal('60');
-    expect(res.headers.get('Access-Control-Allow-Origin')).to.equal('https://www.aem.live');
-    expect(fetchStub.called).to.equal(false);
+  it('rate-limits per client IP with a stricter limit for gensearch', async () => {
+    const search = { limit: sinon.stub().resolves({ success: true }) };
+    const gensearch = { limit: sinon.stub().resolves({ success: false }) };
+    const limited = { ...env, SEARCH_LIMITER: search, GENSEARCH_LIMITER: gensearch };
+    fetchStub.resolves(new Response('{}'));
+
+    const ok = await worker.fetch(request({ query: {} }), limited);
+    expect(ok.status).to.equal(200);
+    expect(search.limit.calledOnce).to.equal(true);
+
+    const blocked = await worker.fetch(request({ mode: 'gensearch', query: 'what is sidekick' }), limited);
+    expect(blocked.status).to.equal(429);
+    expect(blocked.headers.get('Retry-After')).to.equal('60');
+    expect(blocked.headers.get('Access-Control-Allow-Origin')).to.equal('https://www.aem.live');
+    expect(fetchStub.calledOnce).to.equal(true);
   });
 });

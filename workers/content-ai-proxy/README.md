@@ -2,7 +2,7 @@
 
 Proxy between www.aem.live and Adobe Content AI. It keeps the Content AI API key out of the
 browser, only answers www.aem.live, adobe/helix-website previews and localhost, pins the content source to `aem-live-v2`, rate-limits
-each client IP.
+each client IP and streams generative summaries through to the browser as they are generated.
 
 Used by `scripts/search-api.js` (`CONTENT_AI_ENDPOINT`; on `localhost` it uses
 `http://localhost:8787` automatically).
@@ -53,9 +53,11 @@ Configured in `wrangler.toml` per client IP (`CF-Connecting-IP`):
 | Binding | Used for | Default |
 |---|---|---|
 | `SEARCH_LIMITER` | search | 60 requests / minute |
+| `GENSEARCH_LIMITER` | generative summaries | 10 requests / minute |
 
-Exceeding the limit returns `429` with `Retry-After: 60`; the page then shows "no results".
+Exceeding a limit returns `429` with `Retry-After: 60`; the page then shows its empty state.
 
 ## Request contract
 
 - Search: `POST { query, queryOptions? }` → Content AI search JSON (limit capped at 50, only `metadata.*` result fields)
+- Summary: `POST { mode: "gensearch", query: "question" }` → `text/event-stream`

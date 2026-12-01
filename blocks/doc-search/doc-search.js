@@ -94,7 +94,7 @@ function loadSearch(input, resultsContainer) {
   if (searchTerm) {
     input.value = searchTerm;
     // eslint-disable-next-line no-use-before-define
-    searchQuery(searchTerm, resultsContainer);
+    searchQuery(searchTerm, resultsContainer, false);
   }
 }
 
@@ -163,8 +163,10 @@ function displayResults(matches, terms, container) {
  * @param {HTMLElement} container - Results container.
  */
 function hideResults(container) {
-  // ignore responses of pending searches
+  // ignore responses of pending searches and stop a running AI summary
   container.dataset.searchSeq = Number(container.dataset.searchSeq || 0) + 1;
+  container.summaryController?.abort();
+  container.querySelector('.doc-search-ai-summary')?.remove();
   container.setAttribute('aria-hidden', true);
   container.classList.remove('open');
   const aside = container.closest('aside');
@@ -173,16 +175,25 @@ function hideResults(container) {
 
 /**
  * Searches Content AI for the query and displays the results.
+ * The homepage shows a streamed AI summary instead (loaded on first use).
  * @param {string} search - Search query entered by user.
  * @param {HTMLElement} results - Results container.
+ * @param {boolean} isHomepage - Whether the block is a homepage variant.
  */
-async function searchQuery(search, results) {
+async function searchQuery(search, results, isHomepage) {
   if (!search.trim()) {
     hideResults(results);
     return;
   }
   const seq = Number(results.dataset.searchSeq || 0) + 1;
   results.dataset.searchSeq = seq;
+  if (isHomepage) {
+    const { default: runGenerativeSummary } = await import('./gensummary.js');
+    // results were hidden or a newer query started while the module loaded
+    if (Number(results.dataset.searchSeq) !== seq) return;
+    runGenerativeSummary(search.trim(), results);
+    return;
+  }
   const { items, terms } = await fetchContentAISearch(search);
   if (Number(results.dataset.searchSeq) !== seq) return;
 
@@ -376,6 +387,7 @@ export default async function decorate(block) {
   } else {
     const { resultsContainerClass } = block.dataset;
     results = document.querySelector(`.${resultsContainerClass}`);
+    // the homepage AI summary shows its own empty state
     const noResults = createTag(
       'li',
       { class: 'doc-search-no-result', 'aria-hidden': true },
@@ -386,6 +398,10 @@ export default async function decorate(block) {
   // add functionality to search bar
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (isHomepage) {
+      searchQuery(search.value, results, isHomepage);
+      return;
+    }
     // on form submit, send user to most relevant result
     const link = findResultLink(results);
     if (link) {
@@ -431,13 +447,11 @@ export default async function decorate(block) {
           rotatePlaceholder(generateIndex(-1, placeholders.length), search, placeholders);
         }, 600);
       }
-      // enable the docs search while typing
-      if (!isHomepage) {
-        search.addEventListener('input', debounce(() => {
-          searchQuery(search.value, results);
-        }, 200));
-        loadSearch(search, results);
-      }
+      // enable search while typing (the homepage summary runs on submit)
+      search.addEventListener('input', debounce(() => {
+        if (!isHomepage || !search.value.trim()) searchQuery(search.value, results, isHomepage);
+      }, 200));
+      if (!isHomepage) loadSearch(search, results);
     }
   });
   observer.observe(block);

@@ -1,15 +1,17 @@
 /**
- * Cloudflare Worker proxy for Adobe Content AI search on www.aem.live.
+ * Cloudflare Worker proxy for Adobe Content AI search and generative summaries on www.aem.live.
  *
  * - Keeps the Content AI API key server-side (secret `CONTENT_AI_API_KEY`).
  * - Only accepts browser requests from allowed origins (CORS). Non-browser clients can fake
  *   `Origin`, so the per-IP rate limits are the actual abuse protection.
  * - Pins the content source, caps result sizes and only returns metadata fields, so the key
  *   cannot be used for anything else.
- * - Rate-limits each client IP (binding `SEARCH_LIMITER`).
+ * - Streams gensearch answers through unchanged, chunk by chunk (Server-Sent Events).
+ * - Rate-limits each client IP (bindings `SEARCH_LIMITER` and `GENSEARCH_LIMITER`).
  *
  * Request contract (POST JSON):
- * - Search: { query: {...}, queryOptions?: { pagination?: { limit }, resultFields? } }
+ * - Search:    { query: {...}, queryOptions?: { pagination?: { limit }, resultFields? } }
+ * - Gensearch: { mode: 'gensearch', query: 'question text' }
  */
 
 const ALLOWED_ORIGINS = [
@@ -19,10 +21,12 @@ const ALLOWED_ORIGINS = [
 ];
 const DEFAULT_CONTENT_SOURCE = 'aem-live-v2';
 const MAX_RESULT_LIMIT = 50;
+const MAX_QUESTION_LENGTH = 500;
 // generous for the hybrid query (text appears twice), blocks oversized queries
 const MAX_QUERY_JSON_LENGTH = 3000;
 // only metadata may be requested, never page bodies
 const ALLOWED_RESULT_FIELD = /^metadata\.[\w.]+$/;
+const SSE_EMPTY = 'data: {"type":"EMPTY"}\n\n';
 
 function corsHeaders(origin) {
   return {
@@ -47,6 +51,34 @@ function json(body, status, headers) {
     status,
     headers: { ...headers, 'Content-Type': 'application/json' },
   });
+}
+
+function sse(stream, headers) {
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...headers,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+    },
+  });
+}
+
+async function handleGensearch(body, upstream, headers) {
+  const question = typeof body.query === 'string' ? body.query.trim() : '';
+  if (question.length < 2 || question.length > MAX_QUESTION_LENGTH) {
+    return sse(SSE_EMPTY, headers);
+  }
+  const res = await fetch(`${upstream.baseUrl}/content-sources/gensearch/stream`, {
+    method: 'POST',
+    headers: { ...upstream.headers, Accept: 'text/event-stream' },
+    body: JSON.stringify({ contentSource: upstream.source, query: question }),
+  });
+  if (!res.ok || !res.body) {
+    return sse(SSE_EMPTY, headers);
+  }
+  // Pass the upstream stream through as-is so the browser receives every chunk immediately.
+  return sse(res.body, headers);
 }
 
 async function handleSearch(body, upstream, headers) {
@@ -102,7 +134,9 @@ export default {
       return json({ error: 'Invalid JSON' }, 400, headers);
     }
 
-    if (await isRateLimited(env.SEARCH_LIMITER, request)) {
+    const isGensearch = body.mode === 'gensearch';
+    const limiter = isGensearch ? env.GENSEARCH_LIMITER : env.SEARCH_LIMITER;
+    if (await isRateLimited(limiter, request)) {
       return json({ error: 'Too many requests' }, 429, { ...headers, 'Retry-After': '60' });
     }
 
@@ -113,7 +147,9 @@ export default {
     };
 
     try {
-      return await handleSearch(body, upstream, headers);
+      return isGensearch
+        ? await handleGensearch(body, upstream, headers)
+        : await handleSearch(body, upstream, headers);
     } catch (e) {
       return json({ error: 'Upstream request failed' }, 502, headers);
     }

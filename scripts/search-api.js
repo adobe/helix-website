@@ -3,6 +3,9 @@ const SEARCH_CACHE_MAX = 50;
 const SEARCH_RESULT_LIMIT = 24;
 // the index is chunked, so fetch a few more hits than shown to fill the list after deduplication
 const SEARCH_FETCH_LIMIT = 25;
+const GENSEARCH_TIMEOUT_MS = 35000;
+// partial answers are only shown once they are long enough to rule out a refusal
+const REFUSAL_GUARD_CHARS = 160;
 
 // Content AI proxy: Cloudflare Worker in workers/content-ai-proxy (`wrangler deploy`).
 // The API key is held by the worker only.
@@ -24,6 +27,39 @@ const SEARCH_RESULT_FIELDS = [
 const searchCache = new Map();
 
 const STOP_WORDS = new Set(['and', 'but', 'can', 'eds', 'for', 'how', 'the', 'use', 'what', 'aem', 'with', 'from', 'into']);
+
+const REFUSAL_MARKERS = [
+  "i'm sorry",
+  'i am sorry',
+  'sorry, i',
+  'unfortunately, i',
+  "don't have enough information",
+  'do not have enough information',
+  'not enough information',
+  'no relevant information',
+  'no information found',
+  'not mentioned in the provided',
+  'does not contain information',
+  "doesn't contain information",
+  'provided context does not',
+  'provided documentation does not',
+  'context does not mention',
+  'cannot answer',
+  "can't answer",
+  'unable to answer',
+  'cannot assist with that',
+  'i am designed to prioritize user safety',
+  'keine informationen',
+  'keine relevanten informationen',
+  'nicht genügend informationen',
+  'es tut mir leid',
+  'leider kann ich',
+];
+
+const ACRONYMS = new Set([
+  'AEM', 'CDN', 'BYO', 'SEO', 'GEO', 'CLS', 'LCP', 'RUM', 'FAQ',
+  'API', 'MCP', 'UE', 'HTML', 'CSS', 'JS', 'JSON', 'SVG',
+]);
 
 function getEndpoint() {
   return window.location.hostname === 'localhost' ? LOCAL_ENDPOINT : CONTENT_AI_ENDPOINT;
@@ -193,4 +229,112 @@ export async function fetchContentAISearch(queryText) {
     console.error('[content-ai] Search error:', err.message);
     return { items: [], terms };
   }
+}
+
+/**
+ * Detects refusal or no-context answers (curly apostrophes are normalized first).
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isRefusalText(text) {
+  const head = String(text || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .trim()
+    .toLowerCase()
+    .slice(0, 260);
+  return !head || REFUSAL_MARKERS.some((m) => head.includes(m));
+}
+
+// Gensearch hits only carry the page URL, e.g. `/docs/byo-cdn-setup` -> `BYO CDN Setup`.
+function titleFromPath(path) {
+  const slug = path.split('/').filter(Boolean).pop();
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => {
+      const upper = w.toUpperCase();
+      return ACRONYMS.has(upper) ? upper : upper.charAt(0) + w.slice(1);
+    })
+    .join(' ');
+}
+
+function mapCitations(hits = []) {
+  const byPath = new Map();
+  hits.forEach((hit) => {
+    const meta = hit.metadata || {};
+    const path = normalizeResultPath(meta.url || meta.source);
+    if (path && path !== '/' && !byPath.has(path)) {
+      byPath.set(path, { title: meta.title || titleFromPath(path), url: path });
+    }
+  });
+  return [...byPath.values()].slice(0, 5);
+}
+
+/**
+ * Streams a generative answer from Content AI (`gensearch/stream`) through the proxy.
+ * `onChunk` receives the answer so far, `onEnd` the final answer with its sources.
+ * Refusals, answers without sources and errors call `onEmpty`.
+ * @param {string} queryText
+ * @param {{
+ *   onChunk: (text: string) => void,
+ *   onEnd: (text: string, citations: Array<{title: string, url: string}>) => void,
+ *   onEmpty: () => void,
+ * }} callbacks
+ * @param {AbortSignal} [signal] aborts the request without calling any callback
+ */
+export async function streamContentAISummary(
+  queryText,
+  { onChunk, onEnd, onEmpty },
+  signal = new AbortController().signal,
+) {
+  const query = String(queryText || '').trim();
+  if (query.length < 2) {
+    onEmpty();
+    return;
+  }
+
+  let text = '';
+  let end = null;
+  try {
+    const resp = await fetch(getEndpoint(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ mode: 'gensearch', query }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(GENSEARCH_TIMEOUT_MS)]),
+    });
+    if (!resp.ok || !resp.body) throw new Error(`Summary service error (${resp.status})`);
+
+    // Server-Sent Events: `data: {json}` blocks separated by blank lines
+    const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    while (!end) {
+      // eslint-disable-next-line no-await-in-loop
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value.replace(/\r\n?/g, '\n');
+      const events = buffer.split('\n\n');
+      buffer = events.pop();
+      const parsed = events.map((block) => {
+        try {
+          const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5));
+          return JSON.parse(data.join('\n'));
+        } catch (e) {
+          return {}; // ignore malformed events
+        }
+      });
+      text = parsed.filter((e) => e.type === 'STREAMING' && e.result).pop()?.result || text;
+      end = parsed.find((e) => ['END', 'EMPTY', 'ERROR'].includes(e.type)) || null;
+      if (!end && text.length >= REFUSAL_GUARD_CHARS && !isRefusalText(text)) onChunk(text);
+    }
+    // release the connection right away instead of waiting for the server to close it
+    reader.cancel().catch(() => {});
+  } catch (e) {
+    end = null;
+  }
+  if (signal.aborted) return;
+
+  if (end?.type === 'END' && end.result) text = end.result;
+  const citations = mapCitations(end?.hits);
+  if (end?.type !== 'END' || isRefusalText(text) || !citations.length) onEmpty();
+  else onEnd(text.trim(), citations);
 }

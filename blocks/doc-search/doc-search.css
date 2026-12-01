@@ -134,3 +134,287 @@
 .doc-search .doc-search-results > li {
   list-style: none;
 }
+
+/* Content AI generative summary (homepage) */
+.doc-search.homepage .doc-search-results {
+  z-index: 10;
+  box-shadow: 0 12px 32px var(--shadow-color-7);
+}
+
+.doc-search .doc-search-results > li.doc-search-ai-summary {
+  position: relative;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  padding: var(--spacing-s) var(--spacing-m);
+  text-align: left;
+  color: var(--color-font-grey);
+}
+
+.doc-search .doc-search-ai-summary::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--highlight-gradient);
+  background-size: 200% 100%;
+}
+
+.doc-search .doc-search-ai-summary:is([data-state='loading'], [data-state='streaming'])::before {
+  animation: ai-bar-flow 1.8s linear infinite;
+}
+
+@keyframes ai-bar-flow {
+  from {
+    background-position: 200% 0;
+  }
+
+  to {
+    background-position: 0 0;
+  }
+}
+
+.doc-search .doc-search-ai-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xxs);
+  margin-bottom: 10px;
+}
+
+.doc-search .doc-search-ai-summary[data-state='empty'] .doc-search-ai-header {
+  display: none;
+}
+
+.doc-search .doc-search-ai-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--highlight-gradient);
+  color: #fff;
+  font-size: var(--type-detail-m-size);
+  font-weight: 700;
+  line-height: var(--type-detail-m-lh);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.doc-search .doc-search-ai-status,
+.doc-search .doc-search-ai-sources-label {
+  font-size: var(--type-body-xxs-size);
+  line-height: var(--type-body-xxs-lh);
+  color: var(--color-gray-600);
+}
+
+.doc-search .doc-search-ai-body {
+  position: relative;
+  font-size: var(--type-body-xs-size);
+  line-height: var(--type-body-xs-lh);
+}
+
+.doc-search .doc-search-ai-body.is-collapsed {
+  max-height: 220px;
+  overflow: hidden;
+}
+
+.doc-search .doc-search-ai-fade {
+  display: none;
+}
+
+.doc-search .doc-search-ai-summary[data-state='done'] .is-collapsed .doc-search-ai-fade {
+  display: block;
+  position: absolute;
+  inset: auto 0 0;
+  height: 44px;
+  background: linear-gradient(to bottom, transparent, light-dark(var(--color-white), #2c2c2c));
+  pointer-events: none;
+}
+
+.doc-search .doc-search-ai-content :is(p, ul, ol, pre, h4) {
+  margin: 0 0 var(--spacing-xxs);
+}
+
+.doc-search .doc-search-ai-content :is(p, ul, ol, pre):last-child {
+  margin-bottom: 0;
+}
+
+.doc-search .doc-search-ai-content :is(ul, ol) {
+  padding-left: 18px;
+  list-style: disc;
+}
+
+.doc-search .doc-search-ai-content ol {
+  list-style: decimal;
+}
+
+.doc-search .doc-search-ai-content :is(ul, ol) > * {
+  margin-bottom: var(--spacing-xxxs);
+  list-style: inherit;
+}
+
+.doc-search .doc-search-ai-content h4 {
+  font-size: var(--type-body-xs-size);
+  font-weight: 700;
+  color: var(--color-black);
+}
+
+.doc-search .doc-search-ai-content code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--code-bg-color);
+  font-family: var(--code-font-family);
+  font-size: 12px;
+}
+
+.doc-search .doc-search-ai-content pre {
+  overflow-x: auto;
+  padding: var(--spacing-xxs);
+  border-radius: 4px;
+  background: var(--code-bg-color);
+}
+
+.doc-search .doc-search-ai-content pre code {
+  padding: 0;
+  background: none;
+}
+
+.doc-search .doc-search-ai-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0 4px;
+}
+
+.doc-search .doc-search-ai-skeleton span {
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(
+    100deg,
+    var(--color-gray-200) 20%,
+    var(--color-gray-100) 50%,
+    var(--color-gray-200) 80%
+  );
+  background-size: 250% 100%;
+  animation: ai-shimmer 2.5s linear infinite;
+}
+
+.doc-search .doc-search-ai-skeleton span:nth-child(1) {
+  width: 94%;
+}
+
+.doc-search .doc-search-ai-skeleton span:nth-child(2) {
+  width: 80%;
+  animation-delay: 0.2s;
+}
+
+.doc-search .doc-search-ai-skeleton span:nth-child(3) {
+  width: 62%;
+  animation-delay: 0.4s;
+}
+
+@keyframes ai-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.doc-search .doc-search-ai-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+/* inline sources, citations and the docs search link share one pill style */
+.doc-search .doc-search-results > li.doc-search-ai-summary :is(
+  a.doc-search-ai-inline-source,
+  a.doc-search-ai-citation,
+  a.doc-search-ai-doc-search-link
+) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-color-medium);
+  border-radius: 999px;
+  background: var(--color-gray-100);
+  color: var(--color-info-accent);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition: background-color 130ms ease;
+}
+
+.doc-search .doc-search-results > li.doc-search-ai-summary :is(
+  a.doc-search-ai-inline-source,
+  a.doc-search-ai-citation,
+  a.doc-search-ai-doc-search-link
+):hover {
+  background: var(--color-gray-200);
+}
+
+.doc-search .doc-search-results > li.doc-search-ai-summary a.doc-search-ai-doc-search-link {
+  padding: 6px 14px;
+  font-size: var(--type-body-xs-size);
+}
+
+.doc-search .doc-search-ai-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color-light);
+}
+
+.doc-search .doc-search-ai-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-info-accent);
+  font: inherit;
+  font-size: var(--type-body-xxs-size);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.doc-search .doc-search-ai-toggle:hover {
+  text-decoration: underline;
+}
+
+.doc-search .doc-search-ai-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-search .doc-search-ai-citation-num {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-accent-blue);
+  color: #fff;
+  font-size: 10px;
+}
+
+/* elements toggled via the hidden attribute must stay hidden despite their display rules */
+.doc-search .doc-search-ai-summary [hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-search .doc-search-ai-summary::before,
+  .doc-search .doc-search-ai-skeleton span {
+    animation: none;
+  }
+}
