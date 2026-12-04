@@ -54,17 +54,11 @@ export default async function decorate(block) {
   // Desktop: doc-search inside side-nav overlay, results expand alongside nav (hidden on mobile)
   const resultsContainer = createTag('div', { class: 'results-wrapper', id: 'search-results' });
   aside.append(resultsContainer);
-  const searchBlock = buildBlock('doc-search', [[
-    '<a href="/docpages-index.json">Search</a>',
-    '<a href="/docs/faq">FAQ</a>',
-  ]]);
+  const searchBlock = buildBlock('doc-search', [['']]);
   searchBlock.dataset.resultsContainerClass = 'results-wrapper';
 
   // Mobile: doc-search directly in aside, shares results-wrapper with desktop block
-  const mobileSearchBlock = buildBlock('doc-search', [[
-    '<a href="/docpages-index.json">Search</a>',
-    '<a href="/docs/faq">FAQ</a>',
-  ]]);
+  const mobileSearchBlock = buildBlock('doc-search', [['']]);
   mobileSearchBlock.dataset.resultsContainerClass = 'results-wrapper';
 
   aside.prepend(docButton);

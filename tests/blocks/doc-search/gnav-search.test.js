@@ -2,12 +2,10 @@
 
 import { expect } from '@esm-bundle/chai';
 import sinon from 'sinon';
-import { fetchSourceData } from '../../../blocks/doc-search/doc-search.js';
 import onSearchInput from '../../../blocks/header/gnav-search.js';
 
-describe('Documentation search indexing', () => {
+describe('Gnav search indexing', () => {
   let fetchStub;
-  let originalDocs;
   let originalBlogIndex;
   let originalBody;
   const pages = [
@@ -24,10 +22,8 @@ describe('Documentation search indexing', () => {
   const expectedPages = pages.slice(0, 4);
 
   beforeEach(() => {
-    originalDocs = window.docs;
     originalBlogIndex = window.blogIndex;
     originalBody = document.body.innerHTML;
-    delete window.docs;
     delete window.blogIndex;
     fetchStub = sinon.stub(window, 'fetch').resolves({
       json: async () => ({ data: pages }),
@@ -37,22 +33,8 @@ describe('Documentation search indexing', () => {
 
   afterEach(() => {
     fetchStub.restore();
-    window.docs = originalDocs;
     window.blogIndex = originalBlogIndex;
     document.body.innerHTML = originalBody;
-  });
-
-  it('excludes noindex directives before caching doc-search data', async () => {
-    expect(await fetchSourceData('/docpages-index.json')).to.deep.equal(expectedPages);
-    expect(window.docs).to.deep.equal(expectedPages);
-    expect(await fetchSourceData('/docpages-index.json')).to.deep.equal(expectedPages);
-    expect(fetchStub.callCount).to.equal(1);
-    expect(pages).to.have.length(9);
-  });
-
-  it('preserves empty doc-search responses', async () => {
-    fetchStub.resolves({ json: async () => ({}) });
-    expect(await fetchSourceData('/docpages-index.json')).to.deep.equal([]);
   });
 
   it('excludes noindex directives from gnav results and both caches', async () => {
