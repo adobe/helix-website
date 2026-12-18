@@ -1,5 +1,5 @@
 import { loadScript, getMetadata } from '../../scripts/aem.js';
-import { cleanVariations } from '../../scripts/scripts.js';
+import { cleanVariations, NAV_PATH, prefetchFragment } from '../../scripts/scripts.js';
 import { getEnv } from '../../utils/env.js';
 import createTag from '../../utils/tag.js';
 import { changeTag, returnLinkTarget } from '../../utils/helpers.js';
@@ -513,14 +513,13 @@ class Gnav {
 }
 
 async function fetchGnav(url) {
-  const resp = await fetch(`${url}.plain.html`);
-  const html = await resp.text();
-  return html;
+  const html = await prefetchFragment(url);
+  return html || '';
 }
 
 export default async function init(blockEl) {
   // OLD CODE: const url = getMetadata('gnav') || '/gnav';
-  const url = '/new-nav';
+  const url = NAV_PATH;
   const header = blockEl.parentElement;
   const inlined = header.firstElementChild !== blockEl;
   let html = '';

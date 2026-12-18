@@ -994,10 +994,40 @@ async function loadEager(doc) {
   }
 }
 
+export const NAV_PATH = '/new-nav';
+export const FOOTER_PATH = '/new-footer';
+
+const fragmentCache = new Map();
+
+export function prefetchFragment(path) {
+  if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
+  if (!fragmentCache.has(path)) {
+    const promise = fetch(`${path}.plain.html`)
+      .then((resp) => {
+        if (!resp.ok) {
+          fragmentCache.delete(path);
+          return null;
+        }
+        return resp.text();
+      })
+      .catch(() => {
+        fragmentCache.delete(path);
+        return null;
+      });
+    fragmentCache.set(path, promise);
+  }
+  return fragmentCache.get(path);
+}
+
 /**
  * loads everything that doesn't need to be delayed.
  */
 async function loadLazy(doc) {
+  if (!getMetadata('supressframe')) {
+    prefetchFragment(NAV_PATH);
+    prefetchFragment(FOOTER_PATH);
+  }
+
   const main = doc.querySelector('main');
 
   // NOTE:'.redesign' class is needed for the redesign styles, keep this

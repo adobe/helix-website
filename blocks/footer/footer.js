@@ -1,4 +1,6 @@
 import { readBlockConfig } from '../../scripts/aem.js';
+// eslint-disable-next-line import/no-cycle
+import { FOOTER_PATH, prefetchFragment } from '../../scripts/scripts.js';
 import createTag from '../../utils/tag.js';
 import { returnLinkTarget } from '../../utils/helpers.js';
 
@@ -120,7 +122,7 @@ export default async function decorate(block) {
   block.textContent = '';
   block.classList.add('contained');
 
-  const footerPath = cfg.footer || '/new-footer';
+  const footerPath = cfg.footer || FOOTER_PATH;
   const footerElement = block.parentElement;
   const inlined = footerElement.firstElementChild !== block;
   let html = '';
@@ -130,8 +132,7 @@ export default async function decorate(block) {
       footerElement.firstElementChild.remove();
     }
   } else {
-    const resp = await fetch(`${footerPath}.plain.html`);
-    html = await resp.text();
+    html = (await prefetchFragment(footerPath)) || '';
   }
 
   // create a wrapper & allow extract of fetched footer content
