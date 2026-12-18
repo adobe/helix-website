@@ -1118,6 +1118,11 @@ main .section {
   padding: 4rem 0;
 }
 
+main > .section:nth-child(n + 3) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 500px;
+}
+
 /* fix for overflow */
 main .section > div:has(.inview-animation),
 main .section > div:has(.fade-left),
