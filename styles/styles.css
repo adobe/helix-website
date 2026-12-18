@@ -1123,6 +1123,10 @@ main > .section:nth-child(n + 3) {
   contain-intrinsic-size: auto 500px;
 }
 
+main:has(:target) > .section {
+  content-visibility: visible;
+}
+
 /* fix for overflow */
 main .section > div:has(.inview-animation),
 main .section > div:has(.fade-left),
